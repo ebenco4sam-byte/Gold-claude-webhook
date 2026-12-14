@@ -1,90 +1,60 @@
 import os
 import requests
 from flask import Flask, request, jsonify
+import google.generativeai as genai
 
 app = Flask(__name__)
 
-CLAUDE_API_KEY = os.environ.get("CLAUDE_API_KEY", "")
-TELEGRAM_TOKEN = os.environ.get("TELEGRAM_TOKEN", "")
-TELEGRAM_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "")
+TELEGRAM_TOKEN = os.environ.get("TELEGRAM_TOKEN")
+GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY")
+CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID")
 
-def send_telegram(message):
-    if not TELEGRAM_TOKEN or not TELEGRAM_CHAT_ID:
-        print("Telegram not configured")
-        return
+genai.configure(api_key=GEMINI_API_KEY)
+model = genai.GenerativeModel("gemini-2.5-flash")
+
+def send_telegram(text):
     url = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendMessage"
-    try:
-        requests.post(url, json={"chat_id": TELEGRAM_CHAT_ID, "text": message}, timeout=10)
-    except Exception as e:
-        print(f"Telegram error: {e}")
+    requests.post(url, json={"chat_id": CHAT_ID, "text": text, "parse_mode": "Markdown"})
 
-def ask_claude(data):
-    action = data.get("action", "UNKNOWN")
-    symbol = data.get("symbol", "XAUUSD")
-    price = data.get("price", 0)
-    rsi = data.get("rsi", 0)
-    ema50 = data.get("ema50", 0)
-    ema200 = data.get("ema200", 0)
-    atr = data.get("atr", 0)
-    sl = data.get("sl", 0)
-    tp = data.get("tp", 0)
+def ask_gemini(prompt):
+    response = model.generate_content(prompt)
+    return response.text
 
-    prompt = f"""
-You are a strict Gold trading filter. TradingView gave a {action} signal.
-Data:
-- Symbol: {symbol}
-- Price: {price}
-- RSI: {rsi}
-- EMA 50: {ema50}
-- EMA 200: {ema200}
-- ATR: {atr}
-- Proposed SL: {sl}
-- Proposed TP: {tp} (3R)
-Rules:
-1. Only APPROVE if trend matches: BUY needs price > EMA200 and EMA50 > EMA200. SELL needs opposite.
-2. Only APPROVE if RSI is not extreme: BUY needs RSI 45-65, SELL needs 35-55.
-3. REJECT if RSI > 70 or < 30.
-4. REJECT if price is too far from EMA50 (more than 2x ATR away) - chasing.
-Reply in EXACT format:
-DECISION: APPROVE or REJECT
-REASON: One sentence.
-"""
-    headers = {
-        "x-api-key": CLAUDE_API_KEY,
-        "anthropic-version": "2023-06-01",
-        "content-type": "application/json"
-    }
-    payload = {
-        "model": "claude-sonnet-4-20250514",
-        "max_tokens": 200,
-        "messages": [{"role": "user", "content": prompt}]
-    }
-    try:
-        r = requests.post("https://api.anthropic.com/v1/messages", headers=headers, json=payload, timeout=30)
-        j = r.json()
-        text = j["content"][0]["text"]
-        return text
-    except Exception as e:
-        return f"DECISION: ERROR\nREASON: Claude API failed: {e}"
-
-@app.route("/", methods=["GET"])
+@app.route("/")
 def home():
-    return "Gold Claude Webhook is LIVE", 200
+    return "Gold Bot is Live - Gemini Version"
 
-@app.route("/webhook", methods=["POST"])  
+@app.route("/webhook", methods=["POST"])
 def webhook():
-    try:*
-
-      
-        data = request.get_json(force=True)
-        print(f"Received: {data}")
+    data = request.get_json()
+    if not data or "message" not in data:
+        return jsonify({"ok": True})
+    msg = data["message"]
+    text = msg.get("text", "")
+    chat_id = str(msg.get("chat", {}).get("id", ""))
+    if chat_id != str(CHAT_ID):
+        return jsonify({"ok": True})
+    if text.lower() in ["/start", "hi", "hello"]:
+        send_telegram("👋 Gold Bot is live with Gemini!\nSend me: *XAUUSD analysis* or any gold question.")
+        return jsonify({"ok": True})
+    prompt = f"""You are an expert Gold (XAUUSD) trading analyst. User asks: {text}
+Give a clear plan: Trend, Key Levels (Support/Resistance), Entry, Stop Loss, Take Profit, Risk note. Keep it short, clear, for a beginner trader in Nigeria. Always warn: Not financial advice, manage risk."""
+    try:
+        answer = ask_gemini(prompt)
+        send_telegram(answer[:4000])
     except Exception as e:
-        return jsonify({"error": str(e)}), 400
-    claude_answer = ask_claude(data)
-    msg = f"GOLD SIGNAL\n\nTradingView: {data.get('action')} @ {data.get('price')}\nSL: {data.get('sl')}\nTP: {data.get('tp')}\nRSI: {data.get('rsi')}\n\nCLAUDE:\n{claude_answer}\n\nThis is NOT financial advice. Check chart before trading."
-    send_telegram(msg)
-    return jsonify({"status": "ok", "claude": claude_answer}), 200
+        send_telegram(f"Error: {e}")
+    return jsonify({"ok": True})
+
+@app.route("/analyze", methods=["GET"])
+def analyze():
+    prompt = "Give a fresh Gold XAUUSD analysis now: Trend, Support, Resistance, Entry, Stop Loss, Take Profit, and risk warning. Keep it short and clear."
+    try:
+        answer = ask_gemini(prompt)
+        send_telegram("📊 *Daily Gold Analysis*\n\n" + answer[:4000])
+        return jsonify({"ok": True, "sent": True})
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)})
 
 if __name__ == "__main__":
-    port = int(os.environ.get("PORT", 5000))
-    app.run(host="0.0.0.0", port=port)
+    app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5000)))
