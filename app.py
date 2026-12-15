@@ -9,25 +9,40 @@ TELEGRAM_TOKEN = os.environ.get("TELEGRAM_TOKEN", "")
 TELEGRAM_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "")
 
 def get_live_price():
-    try:
-        r = requests.get(
-            "https://api.binance.com/api/v3/ticker/price?symbol=XAUUSDT",
-            timeout=10
-        )
-        return float(r.json().get("price", 0)) or None
-    except Exception:
+    urls = [
+        "https://api.binance.com/api/v3/ticker/price?symbol=PAXGUSDT",
+        "https://api.binance.com/api/v3/ticker/price?symbol=XAUUSDT",
+        "https://api.binance.us/api/v3/ticker/price?symbol=PAXGUSDT",
+    ]
+    for u in urls:
         try:
-            r = requests.get(
-                "https://data-asg.goldprice.org/dbXRates/USD",
-                timeout=10
-            )
-            items = r.json().get("items", [])
-            if items:
-                return float(items[0].get("curr", 0)) or None
+            r = requests.get(u, timeout=10)
+            p = float(r.json().get("price", 0))
+            if p > 100:
+                return p
         except Exception:
             pass
+    try:
+        r = requests.get("https://data-asg.goldprice.org/dbXRates/USD", timeout=10)
+        items = r.json().get("items", [])
+        if items:
+            p = float(items[0].get("xauPrice", 0))
+            if p > 100:
+                return p
+    except Exception:
+        pass
+    try:
+        r = requests.get(
+            "https://query1.finance.yahoo.com/v8/finance/chart/GC=F",
+            headers={"User-Agent": "Mozilla/5.0"},
+            timeout=10
+        )
+        p = float(r.json()["chart"]["result"][0]["meta"]["regularMarketPrice"])
+        if p > 100:
+            return p
+    except Exception:
+        pass
     return None
-
 def get_indicators():
     try:
         r = requests.get(
