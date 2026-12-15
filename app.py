@@ -154,7 +154,20 @@ def signal():
         return jsonify(build_signal(price))
     except Exception as e:
         return jsonify({"bias": "NONE", "reason": str(e)})
-
+@app.route("/test", methods=["GET"])
+def test():
+    try:
+        price = get_live_price()
+        if price is None:
+            return jsonify({"status": "error", "reason": "price unavailable"})
+        sig = build_signal(price)
+        prompt = f"Gold test alert. Live price {sig['price']}, RSI {sig['rsi']}, Bias {sig['bias']}, Entry {sig['entry']}, SL {sig['sl']}, TP1 {sig['tp1']}, TP2 {sig['tp2']}. Reply in 3 short lines: Bias, Entry/SL/TP, 1-line reason."
+        analysis = ask_claude(prompt)
+        msg = f"🥇 GOLD SIGNAL\nBias: {sig['bias']}\nEntry: {sig['entry']}\nSL: {sig['sl']}\nTP1: {sig['tp1']} | TP2: {sig['tp2']}\n\n{analysis}"
+        send_telegram(msg)
+        return jsonify({"status": "ok", "signal": sig, "analysis": analysis})
+    except Exception as e:
+        return jsonify({"status": "error", "reason": str(e)})
 @app.route("/webhook", methods=["POST"])
 def webhook():
     try:
