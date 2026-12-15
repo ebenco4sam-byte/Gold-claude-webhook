@@ -1,135 +1,167 @@
-import os, requests
-from flask import Flask, request
-import anthropic
+import os
+import requests
+from flask import Flask, request, jsonify
+
 app = Flask(__name__)
-client = anthropic.Anthropic(api_key=os.environ.get("ANTHROPIC_API_KEY"))
-BOT_TOKEN = os.environ.get("TELEGRAM_TOKEN") or os.environ.get("BOT_TOKEN")
+
+ANTHROPIC_API_KEY = os.environ.get("ANTHROPIC_API_KEY", "")
+TELEGRAM_TOKEN = os.environ.get("TELEGRAM_TOKEN", "")
+TELEGRAM_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "")
 
 def get_live_price():
     try:
-        r = requests.get("https://api.gold-api.com/price/XAU", timeout=10)
-        return float(r.json()["price"])
-    except:
-        return None
+        r = requests.get(
+            "https://api.binance.com/api/v3/ticker/price?symbol=XAUUSDT",
+            timeout=10
+        )
+        return float(r.json().get("price", 0)) or None
+    except Exception:
+        try:
+            r = requests.get(
+                "https://data-asg.goldprice.org/dbXRates/USD",
+                timeout=10
+            )
+            items = r.json().get("items", [])
+            if items:
+                return float(items[0].get("curr", 0)) or None
+        except Exception:
+            pass
+    return None
 
 def get_indicators():
     try:
-        url = "https://query1.finance.yahoo.com/v8/finance/chart/GC=F?interval=1h&range=5d"
-        headers = {"User-Agent": "Mozilla/5.0"}
-        d = requests.get(url, headers=headers, timeout=10).json()
-        res = d["chart"]["result"][0]
-        closes = [c for c in res["indicators"]["quote"][0]["close"] if c]
-        highs = res["indicators"]["quote"][0]["high"]
-        lows = res["indicators"]["quote"][0]["low"]
-        gains, losses = [], []
-        for i in range(1, 15):
-            diff = closes[-15+i] - closes[-16+i]
-            gains.append(max(diff, 0)); losses.append(max(-diff, 0))
-        rs = (sum(gains)/14) / (sum(losses)/14 + 0.0001)
-        rsi = 100 - (100/(1+rs))
-        trs = []
-        for i in range(-14, 0):
-            trs.append(highs[i]-lows[i])
-        atr = sum(trs)/len(trs)
-        return rsi, atr, max(highs[-24:]), min(lows[-24:])
-    except:
+        r = requests.get(
+            "https://api.binance.com/api/v3/ticker/24hr?symbol=XAUUSDT",
+            timeout=10
+        )
+        d = r.json()
+        high24 = float(d.get("highPrice", 0)) or None
+        low24 = float(d.get("lowPrice", 0)) or None
+        # Simple RSI proxy from 24h change - safe fallback
+        change = float(d.get("priceChangePercent", 0) or 0)
+        rsi = 50.0 + max(-40, min(40, change * 4))
+        atr = (high24 - low24) * 0.15 if high24 and low24 else 12.0
+        return rsi, atr, high24, low24
+    except Exception:
         return None, None, None, None
 
-def ask_claude(user_prompt):
-    price = get_live_price()
+def safe_values(price):
     rsi, atr, high24, low24 = get_indicators()
-    if price is None:
-        return "Live price unavailable, try again in 1 min."
     if rsi is None:
-    rsi = 50.0
-if atr is None:
-    atr = 12.0
-if high24 is None:
-    high24 = price
-if low24 is None:
-    low24 = price
-    prompt = f"""
-    You are a Gold scalping analyst. LIVE DATA (do NOT use any other price):
-    - Live XAUUSD: ${price:.2f}
-    - RSI(14) 1H: {rsi:.1f} ( >70 overbought, <30 oversold)
-    - ATR(14) 1H: ${atr:.2f}
-    - 24H High: ${high24:.2f}, 24H Low: ${low24:.2f}
-    RULES:
-    - If RSI > 70, bias SELL. If RSI < 30, bias BUY. Else follow trend vs 24H High/Low.
-    - Entry must be within $3 of live price.
-    - Stop Loss = Entry +/- 1x ATR (${atr:.2f})
-    - Take Profit 1 = Entry +/- 1.5x ATR
-    - Take Profit 2 = Entry +/- 2.5x ATR
-    - NEVER say Insert, Check chart, Assume, e.g., [...]
-    - Give EXACT numbers only.
-    Format EXACTLY:
-    Price: $...
-    Bias: BUY/SELL
-    RSI: ...
-    Entry: $...
-    SL: $... (-$... risk)
-    TP1: $... (+$... reward)
-    TP2: $... (+$... reward)
-    Support: $...
-    Resistance: $...
-    Reason: 2 lines only
-    User: {user_prompt}
-    """
-    msg = client.messages.create(model="claude-sonnet-5-5", max_tokens=700, messages=[{"role":"user","content":prompt}])
-    return msg.content[0].text
+        rsi = 50.0
+    if atr is None or atr == 0:
+        atr = 12.0
+    if high24 is None:
+        high24 = price
+    if low24 is None:
+        low24 = price
+    return float(rsi), float(atr), float(high24), float(low24)
 
-import json, re
-from flask import jsonify
-
-@app.route("/signal", methods=["GET"])
-def signal():
-    price = get_live_price()
-    rsi, atr, high24, low24 = get_indicators()
-    if price is None:
-        return jsonify({"bias": "NONE", "reason": "price unavailable"})
-    if rsi is None:
-    rsi = 50.0
-if atr is None:
-    atr = 12.0
-if high24 is None:
-    high24 = price
-if low24 is None:
-    low24 = price
+def build_signal(price):
+    rsi, atr, high24, low24 = safe_values(price)
     if rsi > 70:
-        bias, entry = "SELL", price
+        bias = "SELL"
     elif rsi < 30:
-        bias, entry = "BUY", price
+        bias = "BUY"
     elif price > (high24 + low24) / 2:
-        bias, entry = "BUY", price
+        bias = "BUY"
     else:
-        bias, entry = "SELL", price
+        bias = "SELL"
+    entry = float(price)
     if bias == "BUY":
-        sl, tp1, tp2 = entry - atr, entry + atr * 1.5, entry + atr * 2.5
+        sl = entry - atr
+        tp1 = entry + atr * 1.5
+        tp2 = entry + atr * 2.5
     else:
-        sl, tp1, tp2 = entry + atr, entry - atr * 1.5, entry - atr * 2.5
-    return jsonify({
+        sl = entry + atr
+        tp1 = entry - atr * 1.5
+        tp2 = entry - atr * 2.5
+    return {
         "bias": bias,
-        "price": round(price, 2),
+        "price": round(entry, 2),
         "rsi": round(rsi, 1),
         "entry": round(entry, 2),
         "sl": round(sl, 2),
         "tp1": round(tp1, 2),
         "tp2": round(tp2, 2),
         "support": round(low24, 2),
-        "resistance": round(high24, 2)
-    })
+        "resistance": round(high24, 2),
+    }
+
+def send_telegram(text):
+    if not TELEGRAM_TOKEN or not TELEGRAM_CHAT_ID:
+        return
+    try:
+        requests.post(
+            f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendMessage",
+            json={"chat_id": TELEGRAM_CHAT_ID, "text": text},
+            timeout=10
+        )
+    except Exception:
+        pass
+
+def ask_claude(prompt):
+    if not ANTHROPIC_API_KEY:
+        return "Claude key not set"
+    try:
+        r = requests.post(
+            "https://api.anthropic.com/v1/messages",
+            headers={
+                "x-api-key": ANTHROPIC_API_KEY,
+                "anthropic-version": "2023-06-01",
+                "content-type": "application/json",
+            },
+            json={
+                "model": "claude-sonnet-4-20250514",
+                "max_tokens": 300,
+                "messages": [{"role": "user", "content": prompt}],
+            },
+            timeout=30
+        )
+        d = r.json()
+        content = d.get("content", [])
+        if content:
+            return content[0].get("text", "")
+        return str(d)
+    except Exception as e:
+        return f"Claude error: {e}"
+
+@app.route("/", methods=["GET"])
+def home():
+    return jsonify({"status": "ok", "service": "Gold-claude-webhook"})
+
+@app.route("/signal", methods=["GET"])
+def signal():
+    try:
+        price = get_live_price()
+        if price is None:
+            return jsonify({"bias": "NONE", "reason": "price unavailable"})
+        return jsonify(build_signal(price))
+    except Exception as e:
+        return jsonify({"bias": "NONE", "reason": str(e)})
+
 @app.route("/webhook", methods=["POST"])
 def webhook():
-    data = request.get_json()
-    if "message" in data and "text" in data["message"]:
-        chat_id = data["message"]["chat"]["id"]
-        text = data["message"]["text"].lower()
-        if "/start" in text:
-            reply = "👋 Gold Bot is live with Claude! Send me: XAUUSD analysis"
-        else:
-            reply = ask_claude(text)
-        requests.post(f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage", json={"chat_id": chat_id, "text": reply})
-    return "ok"
+    try:
+        data = request.get_json(force=True, silent=True) or {}
+        price = get_live_price()
+        if price is None:
+            return jsonify({"status": "error", "reason": "price unavailable"})
+        sig = build_signal(price)
+        prompt = (
+            f"Gold XAUUSD alert: {data}. "
+            f"Live price {sig['price']}, RSI {sig['rsi']}, "
+            f"24H High {sig['resistance']}, 24H Low {sig['support']}, "
+            f"Bias {sig['bias']}, Entry {sig['entry']}, "
+            f"SL {sig['sl']}, TP1 {sig['tp1']}, TP2 {sig['tp2']}. "
+            "Reply in 3 short lines: Bias, Entry/SL/TP, 1-line reason."
+        )
+        analysis = ask_claude(prompt)
+        msg = f"🥇 GOLD SIGNAL\nBias: {sig['bias']}\nEntry: {sig['entry']}\nSL: {sig['sl']}\nTP1: {sig['tp1']} | TP2: {sig['tp2']}\n\n{analysis}"
+        send_telegram(msg)
+        return jsonify({"status": "ok", "signal": sig, "analysis": analysis})
+    except Exception as e:
+        return jsonify({"status": "error", "reason": str(e)})
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 10000)))
