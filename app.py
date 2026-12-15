@@ -72,6 +72,40 @@ def ask_claude(user_prompt):
     msg = client.messages.create(model="claude-sonnet-5-5", max_tokens=700, messages=[{"role":"user","content":prompt}])
     return msg.content[0].text
 
+import json, re
+from flask import jsonify
+
+@app.route("/signal", methods=["GET"])
+def signal():
+    price = get_live_price()
+    rsi, atr, high24, low24 = get_indicators()
+    if price is None:
+        return jsonify({"bias": "NONE", "reason": "price unavailable"})
+    if rsi is None:
+        rsi, atr = 50.0, 12.0
+    if rsi > 70:
+        bias, entry = "SELL", price
+    elif rsi < 30:
+        bias, entry = "BUY", price
+    elif price > (high24 + low24) / 2:
+        bias, entry = "BUY", price
+    else:
+        bias, entry = "SELL", price
+    if bias == "BUY":
+        sl, tp1, tp2 = entry - atr, entry + atr * 1.5, entry + atr * 2.5
+    else:
+        sl, tp1, tp2 = entry + atr, entry - atr * 1.5, entry - atr * 2.5
+    return jsonify({
+        "bias": bias,
+        "price": round(price, 2),
+        "rsi": round(rsi, 1),
+        "entry": round(entry, 2),
+        "sl": round(sl, 2),
+        "tp1": round(tp1, 2),
+        "tp2": round(tp2, 2),
+        "support": round(low24, 2),
+        "resistance": round(high24, 2)
+    })
 @app.route("/webhook", methods=["POST"])
 def webhook():
     data = request.get_json()
