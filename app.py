@@ -41,7 +41,13 @@ def ask_claude(user_prompt):
     if price is None:
         return "Live price unavailable, try again in 1 min."
     if rsi is None:
-        rsi, atr = 50.0, 12.0
+    rsi = 50.0
+if atr is None:
+    atr = 12.0
+if high24 is None:
+    high24 = price
+if low24 is None:
+    low24 = price
     prompt = f"""
     You are a Gold scalping analyst. LIVE DATA (do NOT use any other price):
     - Live XAUUSD: ${price:.2f}
@@ -82,7 +88,13 @@ def signal():
     if price is None:
         return jsonify({"bias": "NONE", "reason": "price unavailable"})
     if rsi is None:
-        rsi, atr = 50.0, 12.0
+    rsi = 50.0
+if atr is None:
+    atr = 12.0
+if high24 is None:
+    high24 = price
+if low24 is None:
+    low24 = price
     if rsi > 70:
         bias, entry = "SELL", price
     elif rsi < 30:
