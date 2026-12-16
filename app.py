@@ -143,7 +143,7 @@ def ask_claude(prompt):
         return f"Claude raw: {str(d)[:500]}"
     except Exception as e:
         return f"Claude error: {e}"
-        return f"Claude error: {e}"
+    
 
 @app.route("/", methods=["GET"])
 def home():
