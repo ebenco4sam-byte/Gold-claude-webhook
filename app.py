@@ -189,8 +189,10 @@ def webhook():
             "Reply in 3 short lines: Bias, Entry/SL/TP, 1-line reason."
         )
         analysis = ask_claude(prompt)
+        if "low conviction" in analysis.lower():
+            return jsonify({"status": "skipped", "reason": "low conviction", "signal": sig, "analysis": analysis})
         msg = f"🥇 GOLD SIGNAL\nBias: {sig['bias']}\nEntry: {sig['entry']}\nSL: {sig['sl']}\nTP1: {sig['tp1']} | TP2: {sig['tp2']}\n\n{analysis}"
-        send_telegram(msg)
+        send_telegram(msg + "\n\n" + analysis)
         return jsonify({"status": "ok", "signal": sig, "analysis": analysis})
     except Exception as e:
         return jsonify({"status": "error", "reason": str(e)})
