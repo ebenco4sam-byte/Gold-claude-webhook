@@ -114,7 +114,6 @@ def send_telegram(text):
         )
     except Exception:
         pass
-
 def ask_claude(prompt):
     if not ANTHROPIC_API_KEY:
         return "Claude key not set"
@@ -128,17 +127,22 @@ def ask_claude(prompt):
             },
             json={
                 "model": "claude-sonnet-5-5",
-                "max_tokens": 300,
+                "max_tokens": 500,
                 "messages": [{"role": "user", "content": prompt}],
             },
-            timeout=30
+            timeout=60
         )
         d = r.json()
-        content = d.get("content", [])
-        if content:
-            return content[0].get("text", "")
-        return str(d)
+        parts = []
+        for block in d.get("content", []):
+            if isinstance(block, dict) and block.get("type") == "text":
+                parts.append(block.get("text", ""))
+        text = "".join(parts).strip()
+        if text:
+            return text
+        return f"Claude raw: {str(d)[:500]}"
     except Exception as e:
+        return f"Claude error: {e}"
         return f"Claude error: {e}"
 
 @app.route("/", methods=["GET"])
