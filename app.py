@@ -127,7 +127,7 @@ def ask_claude(prompt):
                 "content-type": "application/json",
             },
             json={
-                "model": "claude-sonnet-4-5-20250929",
+                "model": "claude-sonnet-5-5",
                 "max_tokens": 300,
                 "messages": [{"role": "user", "content": prompt}],
             },
